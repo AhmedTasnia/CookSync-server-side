@@ -92,6 +92,37 @@ app.post("/payments", async (req, res) => {
   }
 });
 
+// ✅ New API to get payment history for a user
+app.get("/payments", async (req, res) => {
+  try {
+    const { email } = req.query;
+    if (!email) {
+      return res.status(400).send({ message: "Missing user email" });
+    }
+
+    const user = await usersCollection.findOne({ email });
+    if (!user || !user.lastPurchase) {
+      return res.send([]);
+    }
+
+    const paymentHistory = [
+      {
+        _id: user._id,
+        mealTitle: user.lastPurchase.package,
+        price: user.lastPurchase.price,
+        transactionId: user.lastPurchase.transactionId,
+        date: user.lastPurchase.date,
+      },
+    ];
+
+    res.send(paymentHistory);
+  } catch (error) {
+    console.error("GET /payments error:", error);
+    res.status(500).send({ message: "Failed to fetch payment history" });
+  }
+});
+
+
 // ✅ 🔥 --- Payment Related Routes END --- 🔥 ✅
 
 
