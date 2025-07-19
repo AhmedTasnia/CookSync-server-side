@@ -22,13 +22,14 @@ const client = new MongoClient(uri, {
 });
 
 let usersCollection;
+let mealsCollection; // ✅ added
 
-// Connect to MongoDB and initialize usersCollection
 async function run() {
   try {
     await client.connect();
     const db = client.db('cooksync');
     usersCollection = db.collection('users');
+    mealsCollection = db.collection('meals'); // ✅ added
     console.log('✅ MongoDB Connected');
   } catch (error) {
     console.error('❌ MongoDB connection error:', error);
@@ -36,7 +37,6 @@ async function run() {
 }
 run();
 
-// Middleware to ensure usersCollection is ready
 app.use((req, res, next) => {
   if (!usersCollection) {
     return res.status(503).send({ message: 'Database not initialized' });
@@ -44,9 +44,7 @@ app.use((req, res, next) => {
   next();
 });
 
-// ✅ 🔥 --- Payment Related Routes START --- 🔥 ✅
-
-// Create Stripe Payment Intent
+// --- Payment Related Routes START --- 
 app.post("/create-payment-intent", async (req, res) => {
   try {
     const { price } = req.body;
@@ -62,7 +60,6 @@ app.post("/create-payment-intent", async (req, res) => {
   }
 });
 
-// Save Payment Info and Assign Badge
 app.post("/payments", async (req, res) => {
   try {
     const { email, package, badge, price, transactionId } = req.body;
@@ -92,7 +89,6 @@ app.post("/payments", async (req, res) => {
   }
 });
 
-// ✅ New API to get payment history for a user
 app.get("/payments", async (req, res) => {
   try {
     const { email } = req.query;
@@ -121,9 +117,31 @@ app.get("/payments", async (req, res) => {
     res.status(500).send({ message: "Failed to fetch payment history" });
   }
 });
+// --- Payment Related Routes END ---
 
 
-// ✅ 🔥 --- Payment Related Routes END --- 🔥 ✅
+// ✅ --- Meal Related Route START ---
+app.post("/api/meals", async (req, res) => {
+  try {
+    const mealData = req.body;
+    const result = await mealsCollection.insertOne(mealData);
+    res.send({ message: "Meal added successfully!", result });
+  } catch (error) {
+    console.error("POST /api/meals error:", error);
+    res.status(500).send({ message: "Failed to add meal" });
+  }
+});
+
+app.get("/api/meals", async (req, res) => {
+  try {
+    const meals = await mealsCollection.find().toArray();
+    res.send(meals);
+  } catch (error) {
+    console.error("GET /api/meals error:", error);
+    res.status(500).send({ message: "Failed to fetch meals" });
+  }
+});
+// ✅ --- Meal Related Route END ---
 
 
 // Existing User Routes (Unchanged)
