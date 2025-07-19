@@ -60,34 +60,34 @@ app.post("/create-payment-intent", async (req, res) => {
   }
 });
 
-app.post("/payments", async (req, res) => {
-  try {
-    const { email, package, badge, price, transactionId } = req.body;
+// app.post("/payments", async (req, res) => {
+//   try {
+//     const { email, package, badge, price, transactionId } = req.body;
 
-    const updateDoc = {
-      $set: {
-        badge,
-        lastPurchase: {
-          package,
-          price,
-          transactionId,
-          date: new Date(),
-        },
-      },
-    };
+//     const updateDoc = {
+//       $set: {
+//         badge,
+//         lastPurchase: {
+//           package,
+//           price,
+//           transactionId,
+//           date: new Date(),
+//         },
+//       },
+//     };
 
-    const result = await usersCollection.updateOne(
-      { email },
-      updateDoc,
-      { upsert: true }
-    );
+//     const result = await usersCollection.updateOne(
+//       { email },
+//       updateDoc,
+//       { upsert: true }
+//     );
 
-    res.send({ message: "Payment saved & badge updated", result });
-  } catch (error) {
-    console.error("POST /payments error:", error);
-    res.status(500).send({ message: "Failed to save payment" });
-  }
-});
+//     res.send({ message: "Payment saved & badge updated", result });
+//   } catch (error) {
+//     console.error("POST /payments error:", error);
+//     res.status(500).send({ message: "Failed to save payment" });
+//   }
+// });
 
 app.get("/payments", async (req, res) => {
   try {
@@ -141,6 +141,79 @@ app.get("/api/meals", async (req, res) => {
     res.status(500).send({ message: "Failed to fetch meals" });
   }
 });
+
+
+app.get('/api/meals', async (req, res) => {
+  try {
+    const sortField = req.query.sort;
+    let sortOption = {};
+
+    if (sortField === "likes" || sortField === "reviews_count") {
+      // Descending sort by the requested field
+      sortOption[sortField] = -1;
+    }
+
+    const meals = await mealsCollection.find({})
+      .sort(sortOption)
+      .toArray();
+
+    res.json(meals);
+  } catch (error) {
+    console.error("Failed to fetch meals:", error);
+    res.status(500).json({ error: "Internal Server Error" });
+  }
+});
+
+app.get('/api/meals', async (req, res) => {
+  const { search = "", category = "All", priceMin = 0, priceMax = 100, skip = 0, limit = 9 } = req.query;
+  const query = {
+    title: { $regex: search, $options: "i" },
+    category: category !== "All" ? category : { $exists: true },
+    price: { $gte: Number(priceMin), $lte: Number(priceMax) },
+  };
+  const meals = await mealsCollection
+    .find(query)
+    .skip(Number(skip))
+    .limit(Number(limit))
+    .toArray();
+  res.send(meals);
+});
+
+app.get("/api/meals", async (req, res) => {
+  try {
+    const {
+      search = "",
+      category = "All",
+      priceMin = 0,
+      priceMax = 100,
+      skip = 0,
+      limit = 9,
+    } = req.query;
+
+    const query = {
+      title: { $regex: search, $options: "i" },
+      price: { $gte: Number(priceMin), $lte: Number(priceMax) },
+    };
+
+    if (category !== "All") {
+      query.category = category;
+    }
+
+    const meals = await mealsCollection
+      .find(query)
+      .skip(Number(skip))
+      .limit(Number(limit))
+      .toArray();
+
+    res.send(meals);
+  } catch (error) {
+    console.error("Failed to fetch meals:", error);
+    res.status(500).send({ error: "Failed to fetch meals" });
+  }
+});
+
+
+
 // ✅ --- Meal Related Route END ---
 
 
