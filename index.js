@@ -1,6 +1,7 @@
 const express = require('express');
 const cors = require('cors');
 require('dotenv').config();
+const stripe = require('stripe')(process.env.STRIPE_SECRET_KEY);
 
 const app = express();
 const port = process.env.PORT || 3000;
@@ -26,7 +27,7 @@ let usersCollection;
 async function run() {
   try {
     await client.connect();
-    const db = client.db('cooksync'); // Use your DB name exactly as in your cluster
+    const db = client.db('cooksync');
     usersCollection = db.collection('users');
     console.log('✅ MongoDB Connected');
   } catch (error) {
@@ -43,20 +44,66 @@ app.use((req, res, next) => {
   next();
 });
 
-// Create new user with default badge "bronze"
+// ✅ 🔥 --- Payment Related Routes START --- 🔥 ✅
+
+// Create Stripe Payment Intent
+app.post("/create-payment-intent", async (req, res) => {
+  try {
+    const { price } = req.body;
+    const paymentIntent = await stripe.paymentIntents.create({
+      amount: price,
+      currency: "usd",
+      payment_method_types: ["card"],
+    });
+    res.send({ clientSecret: paymentIntent.client_secret });
+  } catch (error) {
+    console.error("POST /create-payment-intent error:", error);
+    res.status(500).send({ message: "Failed to create payment intent" });
+  }
+});
+
+// Save Payment Info and Assign Badge
+app.post("/payments", async (req, res) => {
+  try {
+    const { email, package, badge, price, transactionId } = req.body;
+
+    const updateDoc = {
+      $set: {
+        badge,
+        lastPurchase: {
+          package,
+          price,
+          transactionId,
+          date: new Date(),
+        },
+      },
+    };
+
+    const result = await usersCollection.updateOne(
+      { email },
+      updateDoc,
+      { upsert: true }
+    );
+
+    res.send({ message: "Payment saved & badge updated", result });
+  } catch (error) {
+    console.error("POST /payments error:", error);
+    res.status(500).send({ message: "Failed to save payment" });
+  }
+});
+
+// ✅ 🔥 --- Payment Related Routes END --- 🔥 ✅
+
+
+// Existing User Routes (Unchanged)
 app.post('/users', async (req, res) => {
   try {
     const user = req.body;
-
-    if (!user.badge) {
-      user.badge = "bronze";  // default badge
-    }
-
+    if (!user.badge) user.badge = "bronze";
     const existingUser = await usersCollection.findOne({ email: user.email });
     if (existingUser) {
       return res.status(409).send({ message: "User already exists." });
     }
-
     const result = await usersCollection.insertOne(user);
     res.send(result);
   } catch (error) {
@@ -65,7 +112,6 @@ app.post('/users', async (req, res) => {
   }
 });
 
-// Get all users
 app.get('/users', async (req, res) => {
   try {
     const users = await usersCollection.find().toArray();
@@ -76,16 +122,13 @@ app.get('/users', async (req, res) => {
   }
 });
 
-// Get user by email (used by frontend)
 app.get('/users/:email', async (req, res) => {
   try {
     const email = req.params.email;
     const user = await usersCollection.findOne({ email });
-
     if (!user) {
       return res.status(404).send({ message: 'User not found' });
     }
-
     res.send(user);
   } catch (error) {
     console.error('GET /users/:email error:', error);
