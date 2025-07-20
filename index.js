@@ -121,6 +121,7 @@ app.get("/payments", async (req, res) => {
 
 
 // ✅ --- Meal Related Route START ---
+
 app.post("/api/meals", async (req, res) => {
   try {
     const mealData = req.body;
@@ -132,87 +133,71 @@ app.post("/api/meals", async (req, res) => {
   }
 });
 
-app.get("/api/meals", async (req, res) => {
+app.get('/api/meals', async (req, res) => {
   try {
-    const meals = await mealsCollection.find().toArray();
+    // Destructure query params, set defaults
+    const {
+      search = "",
+      category = "All",
+      priceMin = 0,
+      priceMax = 1000000,  // large max price if not set
+      skip = 0,
+      limit = 0,           // 0 means no limit (return all)
+      sort                 // possible values: likes, reviews_count
+    } = req.query;
+
+    // Build query object with filtering
+    const query = {};
+
+    if (search) {
+      query.title = { $regex: search, $options: "i" };
+    }
+
+    if (category && category !== "All") {
+      query.category = category;
+    }
+
+    if (priceMin || priceMax) {
+      query.price = {
+        $gte: Number(priceMin) || 0,
+        $lte: Number(priceMax) || 1000000,
+      };
+    }
+
+    // Build sort object if applicable
+    let sortOption = {};
+    if (sort === "likes" || sort === "reviews_count") {
+      sortOption[sort] = -1;  // descending order
+    }
+
+    // Build cursor from query
+    let cursor = mealsCollection.find(query);
+
+    // Apply sort if specified
+    if (Object.keys(sortOption).length > 0) {
+      cursor = cursor.sort(sortOption);
+    }
+
+    // Apply skip & limit for pagination if specified (limit=0 means no limit)
+    if (Number(skip) > 0) {
+      cursor = cursor.skip(Number(skip));
+    }
+
+    if (Number(limit) > 0) {
+      cursor = cursor.limit(Number(limit));
+    }
+
+    // Fetch meals
+    const meals = await cursor.toArray();
+
+    // Send meals as response
     res.send(meals);
+
   } catch (error) {
     console.error("GET /api/meals error:", error);
     res.status(500).send({ message: "Failed to fetch meals" });
   }
 });
-
-
-app.get('/api/meals', async (req, res) => {
-  try {
-    const sortField = req.query.sort;
-    let sortOption = {};
-
-    if (sortField === "likes" || sortField === "reviews_count") {
-      // Descending sort by the requested field
-      sortOption[sortField] = -1;
-    }
-
-    const meals = await mealsCollection.find({})
-      .sort(sortOption)
-      .toArray();
-
-    res.json(meals);
-  } catch (error) {
-    console.error("Failed to fetch meals:", error);
-    res.status(500).json({ error: "Internal Server Error" });
-  }
-});
-
-app.get('/api/meals', async (req, res) => {
-  const { search = "", category = "All", priceMin = 0, priceMax = 100, skip = 0, limit = 9 } = req.query;
-  const query = {
-    title: { $regex: search, $options: "i" },
-    category: category !== "All" ? category : { $exists: true },
-    price: { $gte: Number(priceMin), $lte: Number(priceMax) },
-  };
-  const meals = await mealsCollection
-    .find(query)
-    .skip(Number(skip))
-    .limit(Number(limit))
-    .toArray();
-  res.send(meals);
-});
-
-app.get("/api/meals", async (req, res) => {
-  try {
-    const {
-      search = "",
-      category = "All",
-      priceMin = 0,
-      priceMax = 100,
-      skip = 0,
-      limit = 9,
-    } = req.query;
-
-    const query = {
-      title: { $regex: search, $options: "i" },
-      price: { $gte: Number(priceMin), $lte: Number(priceMax) },
-    };
-
-    if (category !== "All") {
-      query.category = category;
-    }
-
-    const meals = await mealsCollection
-      .find(query)
-      .skip(Number(skip))
-      .limit(Number(limit))
-      .toArray();
-
-    res.send(meals);
-  } catch (error) {
-    console.error("Failed to fetch meals:", error);
-    res.status(500).send({ error: "Failed to fetch meals" });
-  }
-});
-
-
 
 // ✅ --- Meal Related Route END ---
 
