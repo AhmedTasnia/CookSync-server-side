@@ -25,6 +25,8 @@ const client = new MongoClient(uri, {
 let usersCollection;
 let mealsCollection;
 let upcomingMealsCollection;
+let mealRequestsCollection;
+let requestedMealsCollection;  
 
 async function run() {
     try {
@@ -34,6 +36,7 @@ async function run() {
         mealsCollection = db.collection('meals');
         upcomingMealsCollection = db.collection('upcomingMeals');
         mealRequestsCollection = db.collection('mealRequests');
+        requestedMealsCollection = db.collection('requestedMeals'); // Add this line
 
         console.log('✅ MongoDB Connected');
     } catch (error) {
@@ -285,6 +288,101 @@ app.get("/api/mealRequests", async (req, res) => {
 });
 
 // -------------------------------------------------------------------------------------
+
+///////////////////////////////////////////////////////////////////////////////////////////////////////
+
+app.get('/api/requestedMeals', async (req, res) => {
+  try {
+    const mealRequests = await mealRequestsCollection.aggregate([
+      {
+        // convert mealId string to ObjectId for lookup
+        $addFields: { 
+          mealIdObj: { $toObjectId: "$mealId" }
+        }
+      },
+      {
+        $lookup: {
+          from: 'meals',
+          localField: 'mealIdObj',
+          foreignField: '_id',
+          as: 'mealDetails',
+        }
+      },
+      { $unwind: '$mealDetails' },
+      {
+        $project: {
+          _id: 1,
+          userEmail: 1,
+          userName: 1,
+          status: 1,
+          requestTime: 1,
+          mealId: 1,
+          'mealDetails.title': 1,
+          'mealDetails.likes': 1,
+          'mealDetails.reviews_count': 1,
+          'mealDetails.image': 1,
+        }
+      }
+    ]).toArray();
+
+    res.json(mealRequests);
+  } catch (error) {
+    console.error('Failed to fetch meal requests:', error);
+    res.status(500).json({ error: 'Failed to fetch meal requests' });
+  }
+});
+// const search = req.query.search;
+// const matchStage = search
+//   ? {
+//       $match: {
+//         $or: [
+//           { userEmail: { $regex: search, $options: "i" } },
+//           { userName: { $regex: search, $options: "i" } },
+//         ],
+//       },
+//     }
+//   : { $match: {} };
+
+// PATCH /api/requestedMeals/:id/serve to mark meal as Delivered
+app.patch("/api/requestedMeals/:id/serve", async (req, res) => {
+  try {
+    const id = req.params.id;
+
+    if (!ObjectId.isValid(id)) {
+      return res.status(400).json({ message: "Invalid ID format" });
+    }
+
+    const result = await requestedMealsCollection.updateOne(
+      { _id: new ObjectId(id) },
+      { $set: { status: "Delivered" } }
+    );
+
+    if (result.matchedCount === 0) {
+      return res.status(404).json({ message: "Requested meal not found" });
+    }
+
+    res.json({ message: "Status updated to Delivered" });
+  } catch (error) {
+    console.error("PATCH /api/requestedMeals/:id/serve error:", error);
+    res.status(500).json({ message: "Failed to update status" });
+  }
+});
+
+// Remove duplicated POST /api/mealRequests route
+// Keep only one, e.g.:
+app.post("/api/mealRequests", async (req, res) => {
+    try {
+        const request = req.body;
+        const result = await mealRequestsCollection.insertOne(request);
+        res.send(result);
+    } catch (error) {
+        console.error(error);
+        res.status(500).send({ message: "Server Error" });
+    }
+});
+
+// ///////////////////////////////////////////////////////////////////////////////////////////////////////
+
 
 app.delete('/api/mealRequests/:id', async (req, res) => {
   try {
