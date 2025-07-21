@@ -24,6 +24,7 @@ const client = new MongoClient(uri, {
 
 let usersCollection;
 let mealsCollection;
+let upcomingMealsCollection;
 
 async function run() {
     try {
@@ -31,6 +32,9 @@ async function run() {
         const db = client.db('cooksync');
         usersCollection = db.collection('users');
         mealsCollection = db.collection('meals');
+        upcomingMealsCollection = db.collection('upcomingMeals');
+        mealRequestsCollection = db.collection('mealRequests');
+
         console.log('✅ MongoDB Connected');
     } catch (error) {
         console.error('❌ MongoDB connection error:', error);
@@ -39,7 +43,7 @@ async function run() {
 run();
 
 app.use((req, res, next) => {
-    if (!usersCollection || !mealsCollection) {
+    if (!usersCollection || !mealsCollection || !upcomingMealsCollection) {
         return res.status(503).send({ message: 'Database not initialized' });
     }
     next();
@@ -158,30 +162,190 @@ app.get('/api/meals', async (req, res) => {
 });
 
 app.get('/api/meals/:id', async (req, res) => {
+    try {
+        const id = req.params.id;
+
+        if (!ObjectId.isValid(id)) {
+            return res.status(400).send({ message: "Invalid meal ID format" });
+        }
+
+        const meal = await mealsCollection.findOne({ _id: new ObjectId(id) });
+
+        if (!meal) {
+            return res.status(404).send({ message: "Meal not found" });
+        }
+
+        if (meal.ingredients && typeof meal.ingredients === "string") {
+            meal.ingredients = meal.ingredients.split(",").map(item => item.trim());
+        }
+
+        res.send(meal);
+    } catch (error) {
+        console.error('GET /api/meals/:id error:', error);
+        res.status(500).send({ message: 'Failed to fetch meal' });
+    }
+});
+
+// -------------Upcoming Meals Routes -------------
+app.post("/api/upcomingMeals", async (req, res) => {
+    try {
+        const meal = req.body;
+        const result = await upcomingMealsCollection.insertOne(meal);
+        res.send(result);
+    } catch (error) {
+        console.error(error);
+        res.status(500).send({ error: "Failed to add meal" });
+    }
+});
+
+app.get('/api/upcomingMeals', async (req, res) => {
+    try {
+        const meals = await upcomingMealsCollection.find().toArray();
+        res.json(meals);
+    } catch (error) {
+        res.status(500).json({ message: 'Failed to fetch upcoming meals' });
+    }
+});
+
+app.get('/api/meals/upcoming', async (req, res) => {
+    try {
+        const upcomingMeals = await mealsCollection.find({ date: { $gte: new Date() } }).toArray();
+        res.send(upcomingMeals);
+    } catch (error) {
+        console.error('GET /api/meals/upcoming error:', error);
+        res.status(500).send({ message: 'Failed to fetch upcoming meals' });
+    }
+});
+
+
+// --- Publish upcoming meal to meals collection ---
+// Backend: Publish Route
+app.patch("/api/upcomingMeals/:id/publish", async (req, res) => {
+    try {
+        const id = req.params.id;
+        const upcomingMeal = await upcomingMealsCollection.findOne({ _id: new ObjectId(id) });
+        if (!upcomingMeal) return res.status(404).send({ error: "Meal not found" });
+
+        // Add post time
+        upcomingMeal.postTime = new Date();
+
+        const result = await mealsCollection.insertOne(upcomingMeal);
+        await upcomingMealsCollection.deleteOne({ _id: new ObjectId(id) });
+
+        res.send(result);
+    } catch (error) {
+        console.error("Publish meal error:", error);
+        res.status(500).send({ error: "Failed to publish meal" });
+    }
+});
+
+
+
+// --------------------------------------------------------------------------------------------------------
+
+// --------------------------------------------------------------------------
+
+app.post("/api/mealRequests", async (req, res) => {
+    try {
+        const { userName, userEmail, mealId, mealTitle, distributorName, status, requestTime } = req.body;
+
+        const newRequest = {
+            userName,
+            userEmail,
+            mealId,
+            mealTitle,
+            distributorName,
+            status,
+            requestTime,
+        };
+
+        const result = await mealRequestsCollection.insertOne(newRequest); // Example MongoDB collection
+        res.send(result);
+    } catch (error) {
+        console.error("Failed to save meal request:", error);
+        res.status(500).send({ error: "Failed to save meal request" });
+    }
+});
+
+app.post("/api/mealRequests", async (req, res) => {
+    try {
+        const request = req.body;
+        const result = await mealRequestsCollection.insertOne(request);
+        res.send(result);
+    } catch (error) {
+        console.error(error);
+        res.status(500).send({ message: "Server Error" });
+    }
+});
+
+// GET: /api/mealRequests
+app.get("/api/mealRequests", async (req, res) => {
+    const requests = await mealRequestsCollection.find().toArray();
+    res.send(requests);
+});
+
+// -------------------------------------------------------------------------------------
+
+app.delete('/api/mealRequests/:id', async (req, res) => {
   try {
     const id = req.params.id;
-
-    if (!ObjectId.isValid(id)) {
-      return res.status(400).send({ message: "Invalid meal ID format" });
+    const query = { _id: new ObjectId(id) };
+    const result = await mealRequestsCollection.deleteOne(query);
+    if (result.deletedCount > 0) {
+      res.send({ success: true, message: 'Meal request deleted.' });
+    } else {
+      res.status(404).send({ success: false, message: 'Meal request not found.' });
     }
-
-    const meal = await mealsCollection.findOne({ _id: new ObjectId(id) });
-
-    if (!meal) {
-      return res.status(404).send({ message: "Meal not found" });
-    }
-
-    if (meal.ingredients && typeof meal.ingredients === "string") {
-      meal.ingredients = meal.ingredients.split(",").map(item => item.trim());
-    }
-
-    res.send(meal);
   } catch (error) {
-    console.error('GET /api/meals/:id error:', error);
-    res.status(500).send({ message: 'Failed to fetch meal' });
+    console.error('Delete error:', error);
+    res.status(500).send({ success: false, error: 'Failed to delete meal request' });
   }
 });
 
+app.get('/api/mealRequests', async (req, res) => {
+  const userEmail = req.query.userEmail;
+
+  if (!userEmail) {
+    return res.status(400).json({ error: 'Missing userEmail query parameter' });
+  }
+
+  try {
+    const mealRequests = await mealRequestsCollection.aggregate([
+      { $match: { userEmail: userEmail } },
+      {
+        $lookup: {
+          from: 'meals',            // collection name of meals
+          localField: 'mealId',     // field in mealRequests
+          foreignField: '_id',      // field in meals
+          as: 'mealDetails',
+        }
+      },
+      { $unwind: '$mealDetails' }, // to convert array to object
+      {
+        $project: {
+          _id: 1,
+          userEmail: 1,
+          status: 1,
+          requestTime: 1,
+          // Include meal fields you want:
+          'mealId': 1,
+          'mealDetails.title': 1,
+          'mealDetails.likes': 1,
+          'mealDetails.reviews_count': 1,
+          'mealDetails.image': 1, // optional for UI
+        }
+      }
+    ]).toArray();
+
+    res.json(mealRequests);
+  } catch (error) {
+    console.error('Failed to fetch meal requests:', error);
+    res.status(500).json({ error: 'Failed to fetch meal requests' });
+  }
+});
+
+
+// -----------------------------------------------------------------------------------------
 
 // --- Users Routes ---
 app.post('/users', async (req, res) => {
