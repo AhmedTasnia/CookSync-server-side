@@ -10,243 +10,224 @@ app.use(cors());
 app.use(express.json());
 
 const { MongoClient, ServerApiVersion } = require('mongodb');
+const { ObjectId } = require('mongodb');
 
 const uri = `mongodb+srv://${process.env.DB_USER}:${process.env.DB_PASSWORD}@cluster0.z4rbelh.mongodb.net/?retryWrites=true&w=majority&appName=Cluster0`;
 
 const client = new MongoClient(uri, {
-  serverApi: {
-    version: ServerApiVersion.v1,
-    strict: true,
-    deprecationErrors: true,
-  },
+    serverApi: {
+        version: ServerApiVersion.v1,
+        strict: true,
+        deprecationErrors: true,
+    },
 });
 
 let usersCollection;
-let mealsCollection; // ✅ added
+let mealsCollection;
 
 async function run() {
-  try {
-    await client.connect();
-    const db = client.db('cooksync');
-    usersCollection = db.collection('users');
-    mealsCollection = db.collection('meals'); // ✅ added
-    console.log('✅ MongoDB Connected');
-  } catch (error) {
-    console.error('❌ MongoDB connection error:', error);
-  }
+    try {
+        await client.connect();
+        const db = client.db('cooksync');
+        usersCollection = db.collection('users');
+        mealsCollection = db.collection('meals');
+        console.log('✅ MongoDB Connected');
+    } catch (error) {
+        console.error('❌ MongoDB connection error:', error);
+    }
 }
 run();
 
 app.use((req, res, next) => {
-  if (!usersCollection) {
-    return res.status(503).send({ message: 'Database not initialized' });
-  }
-  next();
+    if (!usersCollection || !mealsCollection) {
+        return res.status(503).send({ message: 'Database not initialized' });
+    }
+    next();
 });
 
-// --- Payment Related Routes START --- 
+// --- Payment Routes ---
 app.post("/create-payment-intent", async (req, res) => {
-  try {
-    const { price } = req.body;
-    const paymentIntent = await stripe.paymentIntents.create({
-      amount: price,
-      currency: "usd",
-      payment_method_types: ["card"],
-    });
-    res.send({ clientSecret: paymentIntent.client_secret });
-  } catch (error) {
-    console.error("POST /create-payment-intent error:", error);
-    res.status(500).send({ message: "Failed to create payment intent" });
-  }
+    try {
+        const { price } = req.body;
+        const paymentIntent = await stripe.paymentIntents.create({
+            amount: price,
+            currency: "usd",
+            payment_method_types: ["card"],
+        });
+        res.send({ clientSecret: paymentIntent.client_secret });
+    } catch (error) {
+        console.error("POST /create-payment-intent error:", error);
+        res.status(500).send({ message: "Failed to create payment intent" });
+    }
 });
-
-// app.post("/payments", async (req, res) => {
-//   try {
-//     const { email, package, badge, price, transactionId } = req.body;
-
-//     const updateDoc = {
-//       $set: {
-//         badge,
-//         lastPurchase: {
-//           package,
-//           price,
-//           transactionId,
-//           date: new Date(),
-//         },
-//       },
-//     };
-
-//     const result = await usersCollection.updateOne(
-//       { email },
-//       updateDoc,
-//       { upsert: true }
-//     );
-
-//     res.send({ message: "Payment saved & badge updated", result });
-//   } catch (error) {
-//     console.error("POST /payments error:", error);
-//     res.status(500).send({ message: "Failed to save payment" });
-//   }
-// });
 
 app.get("/payments", async (req, res) => {
-  try {
-    const { email } = req.query;
-    if (!email) {
-      return res.status(400).send({ message: "Missing user email" });
+    try {
+        const { email } = req.query;
+        if (!email) {
+            return res.status(400).send({ message: "Missing user email" });
+        }
+
+        const user = await usersCollection.findOne({ email });
+        if (!user || !user.lastPurchase) {
+            return res.send([]);
+        }
+
+        const paymentHistory = [
+            {
+                _id: user._id,
+                mealTitle: user.lastPurchase.package,
+                price: user.lastPurchase.price,
+                transactionId: user.lastPurchase.transactionId,
+                date: user.lastPurchase.date,
+            },
+        ];
+
+        res.send(paymentHistory);
+    } catch (error) {
+        console.error("GET /payments error:", error);
+        res.status(500).send({ message: "Failed to fetch payment history" });
     }
-
-    const user = await usersCollection.findOne({ email });
-    if (!user || !user.lastPurchase) {
-      return res.send([]);
-    }
-
-    const paymentHistory = [
-      {
-        _id: user._id,
-        mealTitle: user.lastPurchase.package,
-        price: user.lastPurchase.price,
-        transactionId: user.lastPurchase.transactionId,
-        date: user.lastPurchase.date,
-      },
-    ];
-
-    res.send(paymentHistory);
-  } catch (error) {
-    console.error("GET /payments error:", error);
-    res.status(500).send({ message: "Failed to fetch payment history" });
-  }
 });
-// --- Payment Related Routes END ---
 
-
-// ✅ --- Meal Related Route START ---
-
+// --- Meal Routes ---
 app.post("/api/meals", async (req, res) => {
-  try {
-    const mealData = req.body;
-    const result = await mealsCollection.insertOne(mealData);
-    res.send({ message: "Meal added successfully!", result });
-  } catch (error) {
-    console.error("POST /api/meals error:", error);
-    res.status(500).send({ message: "Failed to add meal" });
-  }
+    try {
+        const mealData = req.body;
+        const result = await mealsCollection.insertOne(mealData);
+        res.send({ message: "Meal added successfully!", result });
+    } catch (error) {
+        console.error("POST /api/meals error:", error);
+        res.status(500).send({ message: "Failed to add meal" });
+    }
 });
 
 app.get('/api/meals', async (req, res) => {
+    try {
+        const {
+            search = "",
+            category = "All",
+            priceMin = 0,
+            priceMax = 1000000,
+            skip = 0,
+            limit = 0,
+            sort
+        } = req.query;
+
+        const query = {};
+
+        if (search) {
+            query.title = { $regex: search, $options: "i" };
+        }
+
+        if (category && category !== "All") {
+            query.category = { $regex: `^${category}$`, $options: "i" };
+        }
+
+        query.price = {
+            $gte: Number(priceMin) || 0,
+            $lte: Number(priceMax) || 1000000,
+        };
+
+        let sortOption = {};
+        if (sort === "likes" || sort === "reviews_count") {
+            sortOption[sort] = -1;
+        }
+
+        let cursor = mealsCollection.find(query);
+
+        if (Object.keys(sortOption).length > 0) {
+            cursor = cursor.sort(sortOption);
+        }
+
+        if (Number(skip) > 0) {
+            cursor = cursor.skip(Number(skip));
+        }
+
+        if (Number(limit) > 0) {
+            cursor = cursor.limit(Number(limit));
+        }
+
+        const meals = await cursor.toArray();
+
+        res.send(meals);
+    } catch (error) {
+        console.error("GET /api/meals error:", error);
+        res.status(500).send({ message: "Failed to fetch meals" });
+    }
+});
+
+app.get('/api/meals/:id', async (req, res) => {
   try {
-    // Destructure query params, set defaults
-    const {
-      search = "",
-      category = "All",
-      priceMin = 0,
-      priceMax = 1000000,  // large max price if not set
-      skip = 0,
-      limit = 0,           // 0 means no limit (return all)
-      sort                 // possible values: likes, reviews_count
-    } = req.query;
+    const id = req.params.id;
 
-    // Build query object with filtering
-    const query = {};
-
-    if (search) {
-      query.title = { $regex: search, $options: "i" };
+    if (!ObjectId.isValid(id)) {
+      return res.status(400).send({ message: "Invalid meal ID format" });
     }
 
-    if (category && category !== "All") {
-      query.category = category;
+    const meal = await mealsCollection.findOne({ _id: new ObjectId(id) });
+
+    if (!meal) {
+      return res.status(404).send({ message: "Meal not found" });
     }
 
-    if (priceMin || priceMax) {
-      query.price = {
-        $gte: Number(priceMin) || 0,
-        $lte: Number(priceMax) || 1000000,
-      };
+    if (meal.ingredients && typeof meal.ingredients === "string") {
+      meal.ingredients = meal.ingredients.split(",").map(item => item.trim());
     }
 
-    // Build sort object if applicable
-    let sortOption = {};
-    if (sort === "likes" || sort === "reviews_count") {
-      sortOption[sort] = -1;  // descending order
-    }
-
-    // Build cursor from query
-    let cursor = mealsCollection.find(query);
-
-    // Apply sort if specified
-    if (Object.keys(sortOption).length > 0) {
-      cursor = cursor.sort(sortOption);
-    }
-
-    // Apply skip & limit for pagination if specified (limit=0 means no limit)
-    if (Number(skip) > 0) {
-      cursor = cursor.skip(Number(skip));
-    }
-
-    if (Number(limit) > 0) {
-      cursor = cursor.limit(Number(limit));
-    }
-
-    // Fetch meals
-    const meals = await cursor.toArray();
-
-    // Send meals as response
-    res.send(meals);
-
+    res.send(meal);
   } catch (error) {
-    console.error("GET /api/meals error:", error);
-    res.status(500).send({ message: "Failed to fetch meals" });
+    console.error('GET /api/meals/:id error:', error);
+    res.status(500).send({ message: 'Failed to fetch meal' });
   }
 });
 
-// ✅ --- Meal Related Route END ---
 
-
-// Existing User Routes (Unchanged)
+// --- Users Routes ---
 app.post('/users', async (req, res) => {
-  try {
-    const user = req.body;
-    if (!user.badge) user.badge = "bronze";
-    const existingUser = await usersCollection.findOne({ email: user.email });
-    if (existingUser) {
-      return res.status(409).send({ message: "User already exists." });
+    try {
+        const user = req.body;
+        if (!user.badge) user.badge = "bronze";
+        const existingUser = await usersCollection.findOne({ email: user.email });
+        if (existingUser) {
+            return res.status(409).send({ message: "User already exists." });
+        }
+        const result = await usersCollection.insertOne(user);
+        res.send(result);
+    } catch (error) {
+        console.error('POST /users error:', error);
+        res.status(500).send({ message: "Internal Server Error" });
     }
-    const result = await usersCollection.insertOne(user);
-    res.send(result);
-  } catch (error) {
-    console.error('POST /users error:', error);
-    res.status(500).send({ message: "Internal Server Error" });
-  }
 });
 
 app.get('/users', async (req, res) => {
-  try {
-    const users = await usersCollection.find().toArray();
-    res.send(users);
-  } catch (error) {
-    console.error('GET /users error:', error);
-    res.status(500).send({ message: 'Failed to fetch users' });
-  }
+    try {
+        const users = await usersCollection.find().toArray();
+        res.send(users);
+    } catch (error) {
+        console.error('GET /users error:', error);
+        res.status(500).send({ message: 'Failed to fetch users' });
+    }
 });
 
 app.get('/users/:email', async (req, res) => {
-  try {
-    const email = req.params.email;
-    const user = await usersCollection.findOne({ email });
-    if (!user) {
-      return res.status(404).send({ message: 'User not found' });
+    try {
+        const email = req.params.email;
+        const user = await usersCollection.findOne({ email });
+        if (!user) {
+            return res.status(404).send({ message: 'User not found' });
+        }
+        res.send(user);
+    } catch (error) {
+        console.error('GET /users/:email error:', error);
+        res.status(500).send({ message: 'Internal Server Error' });
     }
-    res.send(user);
-  } catch (error) {
-    console.error('GET /users/:email error:', error);
-    res.status(500).send({ message: 'Internal Server Error' });
-  }
 });
 
 app.get('/', (req, res) => {
-  res.send('CookSync server is running!');
+    res.send('CookSync server is running!');
 });
 
 app.listen(port, () => {
-  console.log(`🚀 Server running on port ${port}`);
+    console.log(`🚀 Server running on port ${port}`);
 });
