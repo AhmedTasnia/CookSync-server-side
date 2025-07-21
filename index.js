@@ -288,6 +288,30 @@ app.get("/api/mealRequests", async (req, res) => {
 });
 
 // -------------------------------------------------------------------------------------
+// PATCH /api/meals/:id/like
+app.patch("/api/meals/:id/like", async (req, res) => {
+  try {
+    const mealId = req.params.id;
+    const { userEmail } = req.body;
+
+    // Optional: Check if the user already liked (store likes with userEmail array if you want to prevent duplicate)
+    const result = await mealsCollection.updateOne(
+      { _id: new ObjectId(mealId) },
+      { $inc: { likes: 1 } }
+    );
+
+    if (result.modifiedCount === 1) {
+      res.send({ message: "Liked successfully" });
+    } else {
+      res.status(404).send({ message: "Meal not found" });
+    }
+  } catch (error) {
+    console.error(error);
+    res.status(500).send({ message: "Failed to like the meal" });
+  }
+});
+///////////////////////////////////////////////////////////////////////////////////////////////////////
+
 
 ///////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -399,6 +423,25 @@ app.delete('/api/mealRequests/:id', async (req, res) => {
     res.status(500).send({ success: false, error: 'Failed to delete meal request' });
   }
 });
+///////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+app.delete('/api/meals/:id', async (req, res) => {
+  try {
+    const id = req.params.id;
+    const query = { _id: new ObjectId(id) };
+    const result = await mealsCollection.deleteOne(query);
+    if (result.deletedCount > 0) {
+      res.send({ success: true, message: 'Meal deleted successfully.' });
+    } else {
+      res.status(404).send({ success: false, message: 'Meal not found.' });
+    }
+  } catch (error) {
+    console.error('Delete error:', error);
+    res.status(500).send({ success: false, error: 'Failed to delete meal' });
+  }
+});
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 app.get('/api/mealRequests', async (req, res) => {
   const userEmail = req.query.userEmail;
