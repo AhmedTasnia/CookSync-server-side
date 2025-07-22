@@ -33,12 +33,11 @@ async function run() {
         await client.connect();
         const db = client.db('cooksync');
         upcomingMealsCollection = db.collection('upcomingMeals');
-
         usersCollection = db.collection('users');
         mealsCollection = db.collection('meals');
         upcomingMealsCollection = db.collection('upcomingMeals');
         mealRequestsCollection = db.collection('mealRequests');
-        requestedMealsCollection = db.collection('mealRequested'); // Add this line
+        requestedMealsCollection = db.collection('mealRequests'); 
 
 
         console.log('✅ MongoDB Connected');
@@ -54,6 +53,47 @@ app.use((req, res, next) => {
     }
     next();
 });
+
+////////////////////////////////////////////////////Fetching user make admin
+// GET /users?search=...
+app.get('/users', async (req, res) => {
+  try {
+    const search = req.query.search || '';
+    const regex = new RegExp(search, 'i');
+
+    const users = await usersCollection
+      .find({ $or: [{ username: regex }, { email: regex }] })
+      .project({ username: 1, email: 1, role: 1, subscription: 1 }) // Select only needed fields
+      .toArray();
+
+    res.json(users);
+  } catch (err) {
+    console.error('Error fetching users:', err);
+    res.status(500).json({ error: 'Failed to fetch users' });
+  }
+});
+
+// PATCH /users/admin/:id
+app.patch('/users/admin/:id', async (req, res) => {
+  try {
+    const userId = req.params.id;
+    const filter = { _id: new ObjectId(userId) };
+    const updateDoc = { $set: { role: 'admin' } };
+
+    const result = await usersCollection.updateOne(filter, updateDoc);
+
+    if (result.matchedCount === 0) {
+      return res.status(404).json({ error: 'User not found' });
+    }
+
+    res.json({ message: 'User promoted to admin' });
+  } catch (err) {
+    console.error('Error updating user role:', err);
+    res.status(500).json({ error: 'Failed to update user role' });
+  }
+});
+
+//////////////////////////////////////////////////////////////////////////////////////////////
 
 app.get("/api/users", async (req, res) => {
   const email = req.query.email;
@@ -237,7 +277,7 @@ app.get('/api/meals/upcoming', async (req, res) => {
 
 
 // --- Publish upcoming meal to meals collection ---
-// Backend: Publish Route
+
 app.patch("/api/upcomingMeals/:id/publish", async (req, res) => {
     try {
         const id = req.params.id;
@@ -297,11 +337,24 @@ app.post("/api/mealRequests", async (req, res) => {
 });
 
 // GET: /api/mealRequests
-app.get("/api/mealRequests", async (req, res) => {
-    const requests = await mealRequestsCollection.find().toArray();
-    res.send(requests);
-});
+// app.get("/api/mealRequests", async (req, res) => {
+//     const requests = await mealRequestsCollection.find().toArray();
+//     res.send(requests);
+// });
 
+
+
+app.get("/api/mealRequests", async (req, res) => {
+    try {
+        const userEmail = req.query.userEmail;
+        const query = userEmail ? { userEmail } : {};
+        const result = await mealRequestsCollection.find(query).toArray();
+        res.send(result);
+    } catch (error) {
+        console.error(error);
+        res.status(500).send('Failed to fetch meal requests');
+    }
+});
 // -------------------------------------------------------------------------------------
 // PATCH /api/meals/:id/like
 app.patch("/api/meals/:id/like", async (req, res) => {
