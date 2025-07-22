@@ -32,11 +32,14 @@ async function run() {
     try {
         await client.connect();
         const db = client.db('cooksync');
+        upcomingMealsCollection = db.collection('upcomingMeals');
+
         usersCollection = db.collection('users');
         mealsCollection = db.collection('meals');
         upcomingMealsCollection = db.collection('upcomingMeals');
         mealRequestsCollection = db.collection('mealRequests');
-        requestedMealsCollection = db.collection('requestedMeals'); // Add this line
+        requestedMealsCollection = db.collection('mealRequested'); // Add this line
+
 
         console.log('✅ MongoDB Connected');
     } catch (error) {
@@ -52,7 +55,19 @@ app.use((req, res, next) => {
     next();
 });
 
-// --- Payment Routes ---
+app.get("/api/users", async (req, res) => {
+  const email = req.query.email;
+  if (!email) return res.status(400).json({ error: "Email is required" });
+
+  // Lookup user from database
+  const user = await usersCollection.findOne({ email: email.toLowerCase() });
+  if (!user) return res.status(404).json({ error: "User not found" });
+
+  // Return only necessary fields (including role)
+  res.json({ email: user.email, role: user.role });
+});
+
+// --- Payment Routes ---------------------------------------------------------------------------
 app.post("/create-payment-intent", async (req, res) => {
     try {
         const { price } = req.body;
@@ -97,7 +112,7 @@ app.get("/payments", async (req, res) => {
     }
 });
 
-// --- Meal Routes ---
+// --- Meal Routes -------------------------------------------------------------------------------------
 app.post("/api/meals", async (req, res) => {
     try {
         const mealData = req.body;
@@ -189,7 +204,7 @@ app.get('/api/meals/:id', async (req, res) => {
     }
 });
 
-// -------------Upcoming Meals Routes -------------
+// -------------Upcoming Meals Routes -------------------------------------------------------------
 app.post("/api/upcomingMeals", async (req, res) => {
     try {
         const meal = req.body;
@@ -314,8 +329,9 @@ app.patch("/api/meals/:id/like", async (req, res) => {
 
 
 ///////////////////////////////////////////////////////////////////////////////////////////////////////
+// Admin side requested meals getting
 
-app.get('/api/requestedMeals', async (req, res) => {
+app.get('/api/requestedMeals/admin', async (req, res) => {
   try {
     const mealRequests = await mealRequestsCollection.aggregate([
       {
@@ -355,19 +371,8 @@ app.get('/api/requestedMeals', async (req, res) => {
     res.status(500).json({ error: 'Failed to fetch meal requests' });
   }
 });
-// const search = req.query.search;
-// const matchStage = search
-//   ? {
-//       $match: {
-//         $or: [
-//           { userEmail: { $regex: search, $options: "i" } },
-//           { userName: { $regex: search, $options: "i" } },
-//         ],
-//       },
-//     }
-//   : { $match: {} };
 
-// PATCH /api/requestedMeals/:id/serve to mark meal as Delivered
+
 app.patch("/api/requestedMeals/:id/serve", async (req, res) => {
   try {
     const id = req.params.id;
@@ -423,6 +428,41 @@ app.delete('/api/mealRequests/:id', async (req, res) => {
     res.status(500).send({ success: false, error: 'Failed to delete meal request' });
   }
 });
+
+// app.get("/api/mealRequests", async (req, res) => {
+//   try {
+//     const userEmail = req.query.userEmail;
+//     console.log("Fetching meal requests for email:", userEmail);  // Debug log
+
+//     if (!userEmail) {
+//       return res.status(400).json({ error: "userEmail query parameter is required" });
+//     }
+
+//     const requests = await MealRequest.find({ userEmail: userEmail }).lean();
+//     console.log("Requests found:", requests.length);  // Debug log
+
+//     res.json(requests);
+//   } catch (error) {
+//     console.error("Error fetching meal requests:", error);
+//     res.status(500).json({ error: "Server error fetching meal requests" });
+//   }
+// });
+
+// Assuming you are using Express.js and MongoDB
+// User: Fetch Only Their Own Requested Meals
+app.get("/api/mealRequests", async (req, res) => {
+    try {
+        const userEmail = req.query.userEmail;
+        const query = userEmail ? { userEmail } : {};
+        const result = await mealRequests.find(query).toArray();
+        res.send(result);
+    } catch (error) {
+        console.error(error);
+        res.status(500).send('Failed to fetch meal requests');
+    }
+});
+
+
 ///////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 app.delete('/api/meals/:id', async (req, res) => {
@@ -441,49 +481,124 @@ app.delete('/api/meals/:id', async (req, res) => {
   }
 });
 
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-
-app.get('/api/mealRequests', async (req, res) => {
-  const userEmail = req.query.userEmail;
-
-  if (!userEmail) {
-    return res.status(400).json({ error: 'Missing userEmail query parameter' });
-  }
-
+//////////////////////////////////////////////////////////////////////
+app.patch("/api/upcomingMeals/:id/like", async (req, res) => {
   try {
-    const mealRequests = await mealRequestsCollection.aggregate([
-      { $match: { userEmail: userEmail } },
-      {
-        $lookup: {
-          from: 'meals',            // collection name of meals
-          localField: 'mealId',     // field in mealRequests
-          foreignField: '_id',      // field in meals
-          as: 'mealDetails',
-        }
-      },
-      { $unwind: '$mealDetails' }, // to convert array to object
-      {
-        $project: {
-          _id: 1,
-          userEmail: 1,
-          status: 1,
-          requestTime: 1,
-          // Include meal fields you want:
-          'mealId': 1,
-          'mealDetails.title': 1,
-          'mealDetails.likes': 1,
-          'mealDetails.reviews_count': 1,
-          'mealDetails.image': 1, // optional for UI
-        }
-      }
-    ]).toArray();
+    const mealId = req.params.id;
+    const { userEmail } = req.body;
 
-    res.json(mealRequests);
+    if (!userEmail) {
+      return res.status(400).json({ message: "User email is required." });
+    }
+
+    // 1. Fetch user to get membership badge
+    const user = await usersCollection.findOne({ email: userEmail });
+
+    if (!user) {
+      return res.status(404).json({ message: "User not found." });
+    }
+
+    const premiumBadges = ["Silver", "Gold", "Platinum"];
+    if (!premiumBadges.includes(user.badge)) {
+      return res.status(403).json({
+        message: "Only premium members (Silver, Gold, Platinum) can like meals.",
+      });
+    }
+
+    // 2. Fetch meal
+    const meal = await upcomingMealsCollection.findOne({ _id: new ObjectId(mealId) });
+    if (!meal) {
+      return res.status(404).json({ message: "Meal not found." });
+    }
+
+    // 3. Check if user already liked
+    if (meal.likedBy && meal.likedBy.includes(userEmail)) {
+      return res.status(400).json({ message: "You already liked this meal." });
+    }
+
+    // 4. Update likes and likedBy
+    await upcomingMealsCollection.updateOne(
+      { _id: new ObjectId(mealId) },
+      {
+        $inc: { likes: 1 },
+        $addToSet: { likedBy: userEmail },
+      }
+    );
+
+    res.status(200).json({ message: "Liked successfully." });
   } catch (error) {
-    console.error('Failed to fetch meal requests:', error);
-    res.status(500).json({ error: 'Failed to fetch meal requests' });
+    console.error(error);
+    res.status(500).json({ message: "Internal server error." });
   }
 });
+
+
+////////////////////////////////////////////////////////////////////////////////////////////////////////
+////////////////////////////////////////////////////////////////////////////////////////////////////////
+app.get('/users/:email', async (req, res) => {
+    const email = req.params.email;
+    const user = await usersCollection.findOne({ email });
+    res.send(user);
+});
+
+
+
+app.post('/payments', async (req, res) => {
+    const { email, package, badge, price, transactionId } = req.body;
+
+    const paymentResult = await paymentsCollection.insertOne(req.body);
+
+    // ✅ Update user's membership to Silver / Gold / Platinum
+    await usersCollection.updateOne(
+        { email },
+        { $set: { membership: badge } }
+    );
+
+    res.send(paymentResult);
+});
+////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+// app.get('/api/mealRequests', async (req, res) => {
+//   const userEmail = req.query.userEmail;
+
+//   if (!userEmail) {
+//     return res.status(400).json({ error: 'Missing userEmail query parameter' });
+//   }
+
+//   try {
+//     const mealRequests = await mealRequestsCollection.aggregate([
+//       { $match: { userEmail: userEmail } },
+//       {
+//         $lookup: {
+//           from: 'meals',            // collection name of meals
+//           localField: 'mealId',     // field in mealRequests
+//           foreignField: '_id',      // field in meals
+//           as: 'mealDetails',
+//         }
+//       },
+//       { $unwind: '$mealDetails' }, // to convert array to object
+//       {
+//         $project: {
+//           _id: 1,
+//           userEmail: 1,
+//           status: 1,
+//           requestTime: 1,
+//           // Include meal fields you want:
+//           'mealId': 1,
+//           'mealDetails.title': 1,
+//           'mealDetails.likes': 1,
+//           'mealDetails.reviews_count': 1,
+//           'mealDetails.image': 1, // optional for UI
+//         }
+//       }
+//     ]).toArray();
+
+//     res.json(mealRequests);
+//   } catch (error) {
+//     console.error('Failed to fetch meal requests:', error);
+//     res.status(500).json({ error: 'Failed to fetch meal requests' });
+//   }
+// });
 
 
 // -----------------------------------------------------------------------------------------
