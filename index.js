@@ -26,7 +26,7 @@ let usersCollection;
 let mealsCollection;
 let upcomingMealsCollection;
 let mealRequestsCollection;
-let requestedMealsCollection;  
+let requestedMealsCollection;
 
 async function run() {
     try {
@@ -37,7 +37,7 @@ async function run() {
         mealsCollection = db.collection('meals');
         upcomingMealsCollection = db.collection('upcomingMeals');
         mealRequestsCollection = db.collection('mealRequests');
-        requestedMealsCollection = db.collection('mealRequests'); 
+        requestedMealsCollection = db.collection('mealRequests');
         reviewsCollection = db.collection('reviews');
 
 
@@ -59,252 +59,433 @@ app.use((req, res, next) => {
 
 
 // --- Review meal Routes ---------------------------------------------------------------------------
+
+
+
+app.get('/api/reviews', async (req, res) => {
+    const reviews = await reviewsCollection.find().toArray();
+    res.send(reviews);
+});
+
+
+// app.get("/api/user-reviews", async (req, res) => {
+//     try {
+//         const userEmail = req.query.email;
+
+//         if (!userEmail) {
+//             return res.status(400).json({ error: "Email query parameter is required" });
+//         }
+
+//         const pipeline = [
+//             {
+//                 $match: { userEmail: userEmail }, // 🔍 Only reviews by this user
+//             },
+//             {
+//                 $lookup: {
+//                     from: "meals",
+//                     localField: "mealId",
+//                     foreignField: "_id",
+//                     as: "mealData",
+//                 },
+//             },
+//             { $unwind: "$mealData" },
+//             {
+//                 $lookup: {
+//                     from: "reviews",
+//                     localField: "mealId",
+//                     foreignField: "mealId",
+//                     as: "allReviewsForMeal",
+//                 },
+//             },
+//             {
+//                 $addFields: {
+//                     likes: "$mealData.likes", // 👍 Get like count from meal
+//                     reviews_count: { $size: "$allReviewsForMeal" }, // 🧮 Count all reviews for that meal
+//                 },
+//             },
+//             {
+//                 $project: {
+//                     _id: 1,
+//                     mealId: 1,
+//                     mealTitle: 1,
+//                     review: 1,
+//                     createdAt: 1,
+//                     likes: 1,
+//                     reviews_count: 1,
+//                 },
+//             },
+//         ];
+
+//         const userReviewsWithCounts = await reviewsCollection.aggregate(pipeline).toArray();
+//         res.json(userReviewsWithCounts);
+//     } catch (error) {
+//         console.error("Error fetching user-specific reviews:", error);
+//         res.status(500).json({ error: "Failed to fetch user reviews" });
+//     }
+// });
+
+
+app.get("/api/reviews", async (req, res) => {
+  try {
+    const pipeline = [
+      {
+        $lookup: {
+          from: "meals",
+          localField: "mealId",
+          foreignField: "_id",
+          as: "mealData",
+        },
+      },
+      { $unwind: "$mealData" },
+      {
+        $lookup: {
+          from: "reviews",
+          localField: "mealId",
+          foreignField: "mealId",
+          as: "allReviewsForMeal",
+        },
+      },
+      {
+        $addFields: {
+          likes: "$mealData.likes",
+          reviews_count: { $size: "$allReviewsForMeal" },
+        },
+      },
+      {
+        $project: {
+          userEmail: 1,
+          userName: 1,
+          mealId: 1,
+          mealTitle: 1,
+          review: 1,
+          createdAt: 1,
+          likes: 1,
+          reviews_count: 1,
+        },
+      },
+    ];
+
+    const reviewsWithCounts = await reviewsCollection.aggregate(pipeline).toArray();
+    res.json(reviewsWithCounts);
+  } catch (error) {
+    console.error("Error fetching reviews:", error);
+    res.status(500).json({ error: "Failed to fetch reviews" });
+  }
+});
+
+
+// POST a new review
 app.post('/api/reviews', async (req, res) => {
-  try {
-    const {
-      userEmail,
-      userName,
-      mealId,
-      mealTitle,
-      distributorName,
-      review,
-      createdAt,
-    } = req.body;
+    try {
+        const {
+            userEmail,
+            userName,
+            mealId,
+            mealTitle,
+            distributorName,
+            review,
+            createdAt,
+        } = req.body;
 
-    // Basic validation
-    if (!userEmail || !userName || !mealId || !review) {
-      return res.status(400).json({ message: 'Missing required fields' });
+        if (!userEmail || !userName || !mealId || !review) {
+            return res.status(400).json({ message: 'Missing required fields' });
+        }
+
+        const reviewDoc = {
+            userEmail,
+            userName,
+            mealId: new ObjectId(mealId),
+            mealTitle,
+            distributorName,
+            review,
+            createdAt: createdAt ? new Date(createdAt) : new Date(),
+        };
+
+        const result = await reviewsCollection.insertOne(reviewDoc);
+
+        if (result.insertedId) {
+            res.status(201).json({
+                _id: result.insertedId,
+                ...reviewDoc,
+            });
+        } else {
+            res.status(500).json({ message: 'Failed to save review' });
+        }
+    } catch (error) {
+        console.error('Error posting review:', error);
+        res.status(500).json({ message: 'Server error' });
     }
-
-    const reviewDoc = {
-      userEmail,
-      userName,
-      mealId: new ObjectId(mealId),
-      mealTitle,
-      distributorName,
-      review,
-      createdAt: createdAt ? new Date(createdAt) : new Date(),
-    };
-
-    const result = await reviewsCollection.insertOne(reviewDoc);
-
-    if (result.insertedId) {
-      // Return the saved review (including MongoDB _id)
-      res.status(201).json({ 
-        _id: result.insertedId,
-        ...reviewDoc,
-      });
-    } else {
-      res.status(500).json({ message: 'Failed to save review' });
-    }
-  } catch (error) {
-    console.error('Error posting review:', error);
-    res.status(500).json({ message: 'Server error' });
-  }
 });
 
+// GET reviews by mealId
 app.get('/api/reviews/:mealId', async (req, res) => {
-  try {
-    const { mealId } = req.params;
-    if (!ObjectId.isValid(mealId)) {
-      return res.status(400).json({ message: 'Invalid meal ID' });
+    try {
+        const { mealId } = req.params;
+        if (!ObjectId.isValid(mealId)) {
+            return res.status(400).json({ message: 'Invalid meal ID' });
+        }
+
+        const reviews = await reviewsCollection
+            .find({ mealId: new ObjectId(mealId) })
+            .sort({ createdAt: -1 })
+            .toArray();
+
+        res.json(reviews);
+    } catch (error) {
+        console.error('Error fetching reviews by mealId:', error);
+        res.status(500).json({ message: 'Server error' });
     }
-
-    const reviews = await reviewsCollection
-      .find({ mealId: new ObjectId(mealId) })
-      .sort({ createdAt: -1 }) // latest first
-      .toArray();
-
-    res.json(reviews);
-  } catch (error) {
-    console.error('Error fetching reviews:', error);
-    res.status(500).json({ message: 'Server error' });
-  }
 });
 
+// /api/reviews/user/:email
 
+// GET reviews by userEmail
+// app.get('/api/reviews/user/:email', async (req, res) => {
+//   const userEmail = req.params.email;
+//   try {
+//     const userReviews = await reviewsCollection
+//       .find({ userEmail })
+//       .sort({ createdAt: -1 })
+//       .toArray();
+//     res.json(userReviews);
+//   } catch (error) {
+//     console.error('Error fetching user reviews:', error);
+//     res.status(500).json({ message: 'Failed to fetch reviews' });
+//   }
+// });
 
-
-app.get("/api/reviews/user/:email", async (req, res) => {
-      const userEmail = req.params.email;
-      try {
-        const userReviews = await reviewsCollection
-          .find({ userEmail })
-          .sort({ createdAt: -1 })
-          .toArray();
-        res.json(userReviews);
-      } catch (error) {
-        console.error("Error fetching reviews:", error);
-        res.status(500).json({ message: "Failed to fetch reviews" });
-      }
-    });
-
-    // DELETE review by ID
-    app.delete("/api/reviews/:id", async (req, res) => {
-      const reviewId = req.params.id;
-      try {
+// DELETE review by ID
+app.delete('/api/reviews/:id', async (req, res) => {
+    const reviewId = req.params.id;
+    try {
         const result = await reviewsCollection.deleteOne({
-          _id: new ObjectId(reviewId),
+            _id: new ObjectId(reviewId),
         });
         if (result.deletedCount === 0) {
-          return res.status(404).json({ message: "Review not found" });
+            return res.status(404).json({ message: 'Review not found' });
         }
-        res.json({ message: "Review deleted" });
-      } catch (error) {
-        console.error("Error deleting review:", error);
-        res.status(500).json({ message: "Failed to delete review" });
-      }
-    });
+        res.json({ message: 'Review deleted' });
+    } catch (error) {
+        console.error('Error deleting review:', error);
+        res.status(500).json({ message: 'Failed to delete review' });
+    }
+});
 
-    // POST a new review
-    app.post("/api/reviews", async (req, res) => {
-      const { userEmail, userName, mealId, mealTitle, review } = req.body;
-      if (!userEmail || !mealId || !review) {
-        return res
-          .status(400)
-          .json({ message: "userEmail, mealId, and review are required" });
-      }
-      try {
-        const newReview = {
-          userEmail,
-          userName,
-          mealId,
-          mealTitle,
-          review,
-          createdAt: new Date(),
-        };
-        const result = await reviewsCollection.insertOne(newReview);
-        res.status(201).json({ ...newReview, _id: result.insertedId });
-      } catch (error) {
-        console.error("Error adding review:", error);
-        res.status(500).json({ message: "Failed to add review" });
-      }
-    });
+app.patch('/api/reviews/:id', async (req, res) => {
+    const { id } = req.params;
+    const { review } = req.body;
 
+    if (!ObjectId.isValid(id)) {
+        return res.status(400).json({ message: "Invalid review ID" });
+    }
+
+    try {
+        const result = await reviewsCollection.updateOne(
+            { _id: new ObjectId(id) },
+            { $set: { review } }
+        );
+
+        if (result.modifiedCount > 0) {
+            res.json({ message: "Review updated" });
+        } else {
+            res.status(404).json({ message: "Review not found or unchanged" });
+        }
+    } catch (error) {
+        console.error("Error updating review:", error);
+        res.status(500).json({ message: "Failed to update review" });
+    }
+});
 
 
 
 
 ///////////////////////////////////////////////////////
 
+app.post('/api/reviews', async (req, res) => {
+    try {
+        const { mealId, userId, reviewText, likes = 0 } = req.body;
+
+        if (!mealId || !reviewText) {
+            return res.status(400).json({ error: 'mealId and reviewText are required' });
+        }
+
+        const newReview = {
+            mealId: new ObjectId(mealId),
+            userId: userId ? new ObjectId(userId) : null,
+            review: reviewText,
+            likes,
+            createdAt: new Date(),
+        };
+
+        const insertResult = await reviewsCollection.insertOne(newReview);
+        if (!insertResult.acknowledged) {
+            return res.status(500).json({ error: 'Failed to add review' });
+        }
+
+        // Increment review count for the meal
+        await mealsCollection.updateOne(
+            { _id: new ObjectId(mealId) },
+            { $inc: { reviews_count: 1 } }
+        );
+
+        res.status(201).json({ message: 'Review added and meal review count incremented' });
+    } catch (error) {
+        console.error(error);
+        res.status(500).json({ error: 'Internal server error' });
+    }
+});
+
+// Start your server as usual (adjust port)
+app.listen(3000, () => {
+    console.log('Server listening on port 3000');
+});
+
 
 
 // --- make serve to pending to delivered ---------------------------------------------------------------------------
 app.get("/api/requestedMeals/admin", async (req, res) => {
-      const search = req.query.search || "";
-      const query = {
+    const search = req.query.search || "";
+    const query = {
         $or: [
-          { userEmail: { $regex: search, $options: "i" } },
-          { userName: { $regex: search, $options: "i" } },
+            { userEmail: { $regex: search, $options: "i" } },
+            { userName: { $regex: search, $options: "i" } },
         ],
-      };
-      const meals = await requestedMealsCollection.find(query).toArray();
-      res.json(meals);
-    });
+    };
+    const meals = await requestedMealsCollection.find(query).toArray();
+    res.json(meals);
+});
 
-    // ✅ PATCH - Serve Requested Meal (Change status to Delivered)
-    app.patch("/api/requestedMeals/:id/serve", async (req, res) => {
-      try {
+// ✅ PATCH - Serve Requested Meal (Change status to Delivered)
+app.patch("/api/requestedMeals/:id/serve", async (req, res) => {
+    try {
         const id = req.params.id;
         const filter = { _id: new ObjectId(id) };
         const updateDoc = {
-          $set: { status: "Delivered" },
+            $set: { status: "Delivered" },
         };
         const result = await requestedMealsCollection.updateOne(filter, updateDoc);
         if (result.modifiedCount === 0) {
-          return res.status(404).json({ error: "Meal not found or already served." });
+            return res.status(404).json({ error: "Meal not found or already served." });
         }
         res.json({ message: "Meal marked as Delivered." });
-      } catch (error) {
+    } catch (error) {
         console.error(error);
         res.status(500).json({ error: "Failed to update meal status." });
-      }
-    });
+    }
+});
 
 
 //////////////////////////////////////////////////// Updating meals
 
- app.put('/api/meals/:id', async (req, res) => {
-            try {
-                const id = req.params.id;
-                const { title, distributorName, rating, price } = req.body;
+app.put('/api/meals/:id', async (req, res) => {
+    try {
+        const id = req.params.id;
+        const { title, distributorName, rating, price } = req.body;
 
-                const updateFields = {};
-                if (title !== undefined) updateFields.title = title;
-                if (distributorName !== undefined) updateFields.distributorName = distributorName;
-                if (rating !== undefined) updateFields.rating = rating;
-                if (price !== undefined) updateFields.price = price;
+        const updateFields = {};
+        if (title !== undefined) updateFields.title = title;
+        if (distributorName !== undefined) updateFields.distributorName = distributorName;
+        if (rating !== undefined) updateFields.rating = rating;
+        if (price !== undefined) updateFields.price = price;
 
-                const result = await mealsCollection.updateOne(
-                    { _id: new ObjectId(id) },
-                    { $set: updateFields }
-                );
+        const result = await mealsCollection.updateOne(
+            { _id: new ObjectId(id) },
+            { $set: updateFields }
+        );
 
-                if (result.matchedCount === 0) {
-                    return res.status(404).json({ error: 'Meal not found' });
-                }
+        if (result.matchedCount === 0) {
+            return res.status(404).json({ error: 'Meal not found' });
+        }
 
-                const updatedMeal = await mealsCollection.findOne({ _id: new ObjectId(id) });
-                res.json(updatedMeal);
-            } catch (error) {
-                console.error('Failed to update meal:', error);
-                res.status(500).json({ error: 'Failed to update meal' });
-            }
-        });
+        const updatedMeal = await mealsCollection.findOne({ _id: new ObjectId(id) });
+        res.json(updatedMeal);
+    } catch (error) {
+        console.error('Failed to update meal:', error);
+        res.status(500).json({ error: 'Failed to update meal' });
+    }
+});
 
 
 
 ////////////////////////////////////////////////////Fetching user make admin
 // GET /users?search=...
 app.get('/users', async (req, res) => {
-  try {
-    const search = req.query.search || '';
-    const regex = new RegExp(search, 'i');
+    try {
+        const search = req.query.search || '';
+        const regex = new RegExp(search, 'i');
 
-    const users = await usersCollection
-      .find({ $or: [{ username: regex }, { email: regex }] })
-      .project({ username: 1, email: 1, role: 1, subscription: 1 }) // Select only needed fields
-      .toArray();
+        const users = await usersCollection
+            .find({ $or: [{ username: regex }, { email: regex }] })
+            .project({ username: 1, email: 1, role: 1, subscription: 1 }) // Select only needed fields
+            .toArray();
 
-    res.json(users);
-  } catch (err) {
-    console.error('Error fetching users:', err);
-    res.status(500).json({ error: 'Failed to fetch users' });
-  }
+        res.json(users);
+    } catch (err) {
+        console.error('Error fetching users:', err);
+        res.status(500).json({ error: 'Failed to fetch users' });
+    }
 });
 
 // PATCH /users/admin/:id
 app.patch('/users/admin/:id', async (req, res) => {
-  try {
-    const userId = req.params.id;
-    const filter = { _id: new ObjectId(userId) };
-    const updateDoc = { $set: { role: 'admin' } };
+    try {
+        const userId = req.params.id;
+        const filter = { _id: new ObjectId(userId) };
+        const updateDoc = { $set: { role: 'admin' } };
 
-    const result = await usersCollection.updateOne(filter, updateDoc);
+        const result = await usersCollection.updateOne(filter, updateDoc);
 
-    if (result.matchedCount === 0) {
-      return res.status(404).json({ error: 'User not found' });
+        if (result.matchedCount === 0) {
+            return res.status(404).json({ error: 'User not found' });
+        }
+
+        res.json({ message: 'User promoted to admin' });
+    } catch (err) {
+        console.error('Error updating user role:', err);
+        res.status(500).json({ error: 'Failed to update user role' });
     }
+});
 
-    res.json({ message: 'User promoted to admin' });
-  } catch (err) {
-    console.error('Error updating user role:', err);
-    res.status(500).json({ error: 'Failed to update user role' });
-  }
+app.patch('/api/meals/:id', async (req, res) => {
+    try {
+        const mealId = req.params.id;
+        const updateData = req.body;
+
+        // Optionally: Validate updateData fields here
+
+        // Remove any fields that should not be updated (like _id)
+        delete updateData._id;
+
+        const result = await mealsCollection.updateOne(
+            { _id: new ObjectId(mealId) },
+            { $set: updateData }
+        );
+
+        if (result.matchedCount === 0) {
+            return res.status(404).json({ error: "Meal not found" });
+        }
+
+        // Return the updated meal document
+        const updatedMeal = await mealsCollection.findOne({ _id: new ObjectId(mealId) });
+        res.json(updatedMeal);
+    } catch (error) {
+        console.error('Error updating meal:', error);
+        res.status(500).json({ error: "Failed to update meal" });
+    }
 });
 
 //////////////////////////////////////////////////////////////////////////////////////////////
 
 app.get("/api/users", async (req, res) => {
-  const email = req.query.email;
-  if (!email) return res.status(400).json({ error: "Email is required" });
+    const email = req.query.email;
+    if (!email) return res.status(400).json({ error: "Email is required" });
 
-  // Lookup user from database
-  const user = await usersCollection.findOne({ email: email.toLowerCase() });
-  if (!user) return res.status(404).json({ error: "User not found" });
+    // Lookup user from database
+    const user = await usersCollection.findOne({ email: email.toLowerCase() });
+    if (!user) return res.status(404).json({ error: "User not found" });
 
-  // Return only necessary fields (including role)
-  res.json({ email: user.email, role: user.role });
+    // Return only necessary fields (including role)
+    res.json({ email: user.email, role: user.role });
 });
 
 // --- Payment Routes ---------------------------------------------------------------------------
@@ -364,58 +545,50 @@ app.post("/api/meals", async (req, res) => {
     }
 });
 
+
+
 app.get('/api/meals', async (req, res) => {
     try {
-        const {
-            search = "",
-            category = "All",
-            priceMin = 0,
-            priceMax = 1000000,
-            skip = 0,
-            limit = 0,
-            sort
-        } = req.query;
+        const sortField = req.query.sort || null;
+        let sortObj = {};
 
-        const query = {};
-
-        if (search) {
-            query.title = { $regex: search, $options: "i" };
+        if (sortField === 'likes') {
+            sortObj = { likes: -1 };
+        } else if (sortField === 'reviews_count') {
+            sortObj = { reviews_count: -1 };
         }
 
-        if (category && category !== "All") {
-            query.category = { $regex: `^${category}$`, $options: "i" };
+        // Aggregation pipeline to join meals with review counts
+        const pipeline = [
+            {
+                $lookup: {
+                    from: 'reviews',
+                    localField: '_id',
+                    foreignField: 'mealId',
+                    as: 'reviews',
+                },
+            },
+            {
+                $addFields: {
+                    reviews_count: { $size: '$reviews' },
+                },
+            },
+            {
+                $project: {
+                    reviews: 0, // exclude full review array
+                },
+            },
+        ];
+
+        if (sortField) {
+            pipeline.push({ $sort: sortObj });
         }
 
-        query.price = {
-            $gte: Number(priceMin) || 0,
-            $lte: Number(priceMax) || 1000000,
-        };
-
-        let sortOption = {};
-        if (sort === "likes" || sort === "reviews_count") {
-            sortOption[sort] = -1;
-        }
-
-        let cursor = mealsCollection.find(query);
-
-        if (Object.keys(sortOption).length > 0) {
-            cursor = cursor.sort(sortOption);
-        }
-
-        if (Number(skip) > 0) {
-            cursor = cursor.skip(Number(skip));
-        }
-
-        if (Number(limit) > 0) {
-            cursor = cursor.limit(Number(limit));
-        }
-
-        const meals = await cursor.toArray();
-
-        res.send(meals);
+        const meals = await mealsCollection.aggregate(pipeline).toArray();
+        res.json(meals);
     } catch (error) {
-        console.error("GET /api/meals error:", error);
-        res.status(500).send({ message: "Failed to fetch meals" });
+        console.error('Failed to fetch meals:', error);
+        res.status(500).json({ error: 'Internal server error' });
     }
 });
 
@@ -558,24 +731,24 @@ app.get("/api/mealRequests", async (req, res) => {
 // -------------------------------------------------------------------------------------
 // PATCH /api/meals/:id/like
 app.patch("/api/meals/:id/like", async (req, res) => {
-  try {
-    const mealId = req.params.id;
-    const { userEmail } = req.body;
+    try {
+        const mealId = req.params.id;
+        const { userEmail } = req.body;
 
-    const result = await mealsCollection.updateOne(
-      { _id: new ObjectId(mealId) },
-      { $inc: { likes: 1 } }
-    );
+        const result = await mealsCollection.updateOne(
+            { _id: new ObjectId(mealId) },
+            { $inc: { likes: 1 } }
+        );
 
-    if (result.modifiedCount === 1) {
-      res.send({ message: "Liked successfully" });
-    } else {
-      res.status(404).send({ message: "Meal not found" });
+        if (result.modifiedCount === 1) {
+            res.send({ message: "Liked successfully" });
+        } else {
+            res.status(404).send({ message: "Meal not found" });
+        }
+    } catch (error) {
+        console.error(error);
+        res.status(500).send({ message: "Failed to like the meal" });
     }
-  } catch (error) {
-    console.error(error);
-    res.status(500).send({ message: "Failed to like the meal" });
-  }
 });
 ///////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -584,68 +757,68 @@ app.patch("/api/meals/:id/like", async (req, res) => {
 // Admin side requested meals getting
 
 app.get('/api/requestedMeals/admin', async (req, res) => {
-  try {
-    const mealRequests = await mealRequestsCollection.aggregate([
-      {
-        $addFields: { 
-          mealIdObj: { $toObjectId: "$mealId" }
-        }
-      },
-      {
-        $lookup: {
-          from: 'meals',
-          localField: 'mealIdObj',
-          foreignField: '_id',
-          as: 'mealDetails',
-        }
-      },
-      { $unwind: '$mealDetails' },
-      {
-        $project: {
-          _id: 1,
-          userEmail: 1,
-          userName: 1,
-          status: 1,
-          requestTime: 1,
-          mealId: 1,
-          'mealDetails.title': 1,
-          'mealDetails.likes': 1,
-          'mealDetails.reviews_count': 1,
-          'mealDetails.image': 1,
-        }
-      }
-    ]).toArray();
+    try {
+        const mealRequests = await mealRequestsCollection.aggregate([
+            {
+                $addFields: {
+                    mealIdObj: { $toObjectId: "$mealId" }
+                }
+            },
+            {
+                $lookup: {
+                    from: 'meals',
+                    localField: 'mealIdObj',
+                    foreignField: '_id',
+                    as: 'mealDetails',
+                }
+            },
+            { $unwind: '$mealDetails' },
+            {
+                $project: {
+                    _id: 1,
+                    userEmail: 1,
+                    userName: 1,
+                    status: 1,
+                    requestTime: 1,
+                    mealId: 1,
+                    'mealDetails.title': 1,
+                    'mealDetails.likes': 1,
+                    'mealDetails.reviews_count': 1,
+                    'mealDetails.image': 1,
+                }
+            }
+        ]).toArray();
 
-    res.json(mealRequests);
-  } catch (error) {
-    console.error('Failed to fetch meal requests:', error);
-    res.status(500).json({ error: 'Failed to fetch meal requests' });
-  }
+        res.json(mealRequests);
+    } catch (error) {
+        console.error('Failed to fetch meal requests:', error);
+        res.status(500).json({ error: 'Failed to fetch meal requests' });
+    }
 });
 
 
 app.patch("/api/requestedMeals/:id/serve", async (req, res) => {
-  try {
-    const id = req.params.id;
+    try {
+        const id = req.params.id;
 
-    if (!ObjectId.isValid(id)) {
-      return res.status(400).json({ message: "Invalid ID format" });
+        if (!ObjectId.isValid(id)) {
+            return res.status(400).json({ message: "Invalid ID format" });
+        }
+
+        const result = await requestedMealsCollection.updateOne(
+            { _id: new ObjectId(id) },
+            { $set: { status: "Delivered" } }
+        );
+
+        if (result.matchedCount === 0) {
+            return res.status(404).json({ message: "Requested meal not found" });
+        }
+
+        res.json({ message: "Status updated to Delivered" });
+    } catch (error) {
+        console.error("PATCH /api/requestedMeals/:id/serve error:", error);
+        res.status(500).json({ message: "Failed to update status" });
     }
-
-    const result = await requestedMealsCollection.updateOne(
-      { _id: new ObjectId(id) },
-      { $set: { status: "Delivered" } }
-    );
-
-    if (result.matchedCount === 0) {
-      return res.status(404).json({ message: "Requested meal not found" });
-    }
-
-    res.json({ message: "Status updated to Delivered" });
-  } catch (error) {
-    console.error("PATCH /api/requestedMeals/:id/serve error:", error);
-    res.status(500).json({ message: "Failed to update status" });
-  }
 });
 
 app.post("/api/mealRequests", async (req, res) => {
@@ -663,19 +836,19 @@ app.post("/api/mealRequests", async (req, res) => {
 
 
 app.delete('/api/mealRequests/:id', async (req, res) => {
-  try {
-    const id = req.params.id;
-    const query = { _id: new ObjectId(id) };
-    const result = await mealRequestsCollection.deleteOne(query);
-    if (result.deletedCount > 0) {
-      res.send({ success: true, message: 'Meal request deleted.' });
-    } else {
-      res.status(404).send({ success: false, message: 'Meal request not found.' });
+    try {
+        const id = req.params.id;
+        const query = { _id: new ObjectId(id) };
+        const result = await mealRequestsCollection.deleteOne(query);
+        if (result.deletedCount > 0) {
+            res.send({ success: true, message: 'Meal request deleted.' });
+        } else {
+            res.status(404).send({ success: false, message: 'Meal request not found.' });
+        }
+    } catch (error) {
+        console.error('Delete error:', error);
+        res.status(500).send({ success: false, error: 'Failed to delete meal request' });
     }
-  } catch (error) {
-    console.error('Delete error:', error);
-    res.status(500).send({ success: false, error: 'Failed to delete meal request' });
-  }
 });
 
 // app.get("/api/mealRequests", async (req, res) => {
@@ -714,70 +887,70 @@ app.get("/api/mealRequests", async (req, res) => {
 ///////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 app.delete('/api/meals/:id', async (req, res) => {
-  try {
-    const id = req.params.id;
-    const query = { _id: new ObjectId(id) };
-    const result = await mealsCollection.deleteOne(query);
-    if (result.deletedCount > 0) {
-      res.send({ success: true, message: 'Meal deleted successfully.' });
-    } else {
-      res.status(404).send({ success: false, message: 'Meal not found.' });
+    try {
+        const id = req.params.id;
+        const query = { _id: new ObjectId(id) };
+        const result = await mealsCollection.deleteOne(query);
+        if (result.deletedCount > 0) {
+            res.send({ success: true, message: 'Meal deleted successfully.' });
+        } else {
+            res.status(404).send({ success: false, message: 'Meal not found.' });
+        }
+    } catch (error) {
+        console.error('Delete error:', error);
+        res.status(500).send({ success: false, error: 'Failed to delete meal' });
     }
-  } catch (error) {
-    console.error('Delete error:', error);
-    res.status(500).send({ success: false, error: 'Failed to delete meal' });
-  }
 });
 
 //////////////////////////////////////////////////////////////////////
 app.patch("/api/upcomingMeals/:id/like", async (req, res) => {
-  try {
-    const mealId = req.params.id;
-    const { userEmail } = req.body;
+    try {
+        const mealId = req.params.id;
+        const { userEmail } = req.body;
 
-    if (!userEmail) {
-      return res.status(400).json({ message: "User email is required." });
+        if (!userEmail) {
+            return res.status(400).json({ message: "User email is required." });
+        }
+
+        // 1. Fetch user to get membership badge
+        const user = await usersCollection.findOne({ email: userEmail });
+
+        if (!user) {
+            return res.status(404).json({ message: "User not found." });
+        }
+
+        const premiumBadges = ["Silver", "Gold", "Platinum"];
+        if (!premiumBadges.includes(user.badge)) {
+            return res.status(403).json({
+                message: "Only premium members (Silver, Gold, Platinum) can like meals.",
+            });
+        }
+
+        // 2. Fetch meal
+        const meal = await upcomingMealsCollection.findOne({ _id: new ObjectId(mealId) });
+        if (!meal) {
+            return res.status(404).json({ message: "Meal not found." });
+        }
+
+        // 3. Check if user already liked
+        if (meal.likedBy && meal.likedBy.includes(userEmail)) {
+            return res.status(400).json({ message: "You already liked this meal." });
+        }
+
+        // 4. Update likes and likedBy
+        await upcomingMealsCollection.updateOne(
+            { _id: new ObjectId(mealId) },
+            {
+                $inc: { likes: 1 },
+                $addToSet: { likedBy: userEmail },
+            }
+        );
+
+        res.status(200).json({ message: "Liked successfully." });
+    } catch (error) {
+        console.error(error);
+        res.status(500).json({ message: "Internal server error." });
     }
-
-    // 1. Fetch user to get membership badge
-    const user = await usersCollection.findOne({ email: userEmail });
-
-    if (!user) {
-      return res.status(404).json({ message: "User not found." });
-    }
-
-    const premiumBadges = ["Silver", "Gold", "Platinum"];
-    if (!premiumBadges.includes(user.badge)) {
-      return res.status(403).json({
-        message: "Only premium members (Silver, Gold, Platinum) can like meals.",
-      });
-    }
-
-    // 2. Fetch meal
-    const meal = await upcomingMealsCollection.findOne({ _id: new ObjectId(mealId) });
-    if (!meal) {
-      return res.status(404).json({ message: "Meal not found." });
-    }
-
-    // 3. Check if user already liked
-    if (meal.likedBy && meal.likedBy.includes(userEmail)) {
-      return res.status(400).json({ message: "You already liked this meal." });
-    }
-
-    // 4. Update likes and likedBy
-    await upcomingMealsCollection.updateOne(
-      { _id: new ObjectId(mealId) },
-      {
-        $inc: { likes: 1 },
-        $addToSet: { likedBy: userEmail },
-      }
-    );
-
-    res.status(200).json({ message: "Liked successfully." });
-  } catch (error) {
-    console.error(error);
-    res.status(500).json({ message: "Internal server error." });
-  }
 });
 
 
