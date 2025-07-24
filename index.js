@@ -29,7 +29,6 @@ let mealRequestsCollection;
 let requestedMealsCollection;
 let paymentCollection;
 
-
 const admin = require("firebase-admin");
 
 const serviceAccount = require("./cook-sync.json");
@@ -38,7 +37,6 @@ const { Verify } = require('node:crypto');
 admin.initializeApp({
     credential: admin.credential.cert(serviceAccount)
 });
-
 
 const verifyFirebaseToken = async (req, res, next) => {
     const authHeader = req.headers.authorization;
@@ -55,7 +53,6 @@ const verifyFirebaseToken = async (req, res, next) => {
         res.status(401).json({ error: "Unauthorized: Invalid token" });
     }
 };
-
 async function run() {
     try {
         // await client.connect();
@@ -114,7 +111,6 @@ async function run() {
                         },
                     },
                 ];
-
                 const reviewsWithCounts = await reviewsCollection.aggregate(pipeline).toArray();
                 res.json(reviewsWithCounts);
             } catch (error) {
@@ -283,8 +279,6 @@ async function run() {
                 res.status(500).json({ error: "Failed to update meal status." });
             }
         });
-
-
         //////////////////////////////////////////////////// Updating meals
 
         app.put('/api/meals/:id', async (req, res) => {
@@ -316,7 +310,7 @@ async function run() {
         });
 
         ////////////////////////////////////////////////////Fetching user make admin
-        // PATCH /users/admin/:id
+
         app.patch('/users/admin/:id', async (req, res) => {
             try {
                 const userId = req.params.id;
@@ -371,7 +365,6 @@ async function run() {
             res.json({ email: user.email, role: user.role });
         });
 
-
         // --- Meal Routes -------------------------------------------------------------------------------------
         app.post("/api/meals", async (req, res) => {
             try {
@@ -384,7 +377,9 @@ async function run() {
             }
         });
 
-        app.get("/api/meals", async (req, res) => {
+        /////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+        app.get("/api/meals", verifyFirebaseToken, async (req, res) => {
             try {
                 const {
                     search = "",
@@ -395,8 +390,6 @@ async function run() {
                 } = req.query;
 
                 const query = {};
-
-                // Flexible search using regex
                 if (search.trim()) {
                     const keyword = search.trim();
                     query.$or = [
@@ -427,19 +420,27 @@ async function run() {
             }
         });
 
-        // Example Express backend (Node.js + MongoDB)
+        // Example Express backend (Node.js + MongoDB)//////////////////////////////
         app.get("/api/meals", async (req, res) => {
-            const sortField = req.query.sort || "createdAt"; // fallback
+            const sort = req.query.sort;
+            console.log("Sort param received:", sort); // ✅ log for debugging
 
-            let sortBy = {};
-            if (sortField === "likes") sortBy = { likes: -1 };
-            else if (sortField === "reviewCount") sortBy = { reviewCount: -1 };
+            let sortOption = {};
+            if (sort === "likes") {
+                sortOption = { likes: -1 };
+            } else if (sort === "reviewCount") {
+                sortOption = { reviewCount: -1 };
+            }
 
-            const meals = await Meal.find().sort(sortBy);
-            res.json(meals);
+            try {
+                const meals = await mealsCollection.find().sort(sortOption).toArray();
+                console.log(meals); // ✅ log fetched meals for debugging
+                res.status(200).send(meals);
+            } catch (error) {
+                console.error("Error fetching meals:", error);
+                res.status(500).send({ message: "Internal Server Error" });
+            }
         });
-
-
 
         app.get('/api/meals', async (req, res) => {
             try {
@@ -541,9 +542,7 @@ async function run() {
             }
         });
 
-
         // --- Publish upcoming meal to meals collection ---
-
         app.patch("/api/upcomingMeals/:id/publish", verifyFirebaseToken, async (req, res) => {
             try {
                 const id = req.params.id;
@@ -564,7 +563,6 @@ async function run() {
         });
 
         // --------------------------------------------------------------------------------------------------------
-        // --------------------------------------------------------------------------
 
         app.post("/api/mealRequests", async (req, res) => {
             try {
@@ -613,8 +611,6 @@ async function run() {
         });
         // -------------------------------------------------------------------------------------
         // PATCH /api/meals/:id/like
-
-
         app.patch("/api/meals/:id/like", async (req, res) => {
             try {
                 const mealId = req.params.id;
@@ -635,11 +631,8 @@ async function run() {
                 res.status(500).send({ message: "Failed to like the meal" });
             }
         });
-        ///////////////////////////////////////////////////////////////////////////////////////////////////////
-
 
         ///////////////////////////////////////////////////////////////////////////////////////////////////////
-
 
         app.get('/api/requestedMeals/admin', verifyFirebaseToken, async (req, res) => {
             try {
@@ -667,7 +660,6 @@ async function run() {
                 res.status(500).json({ message: "Internal Server Error" });
             }
         });
-
 
         app.patch("/api/requestedMeals/:id/serve", verifyFirebaseToken, async (req, res) => {
             try {
@@ -705,7 +697,6 @@ async function run() {
         });
 
         // ///////////////////////////////////////////////////////////////////////////////////////////////////////
-
 
         app.delete('/api/mealRequests/:id', verifyFirebaseToken, async (req, res) => {
             try {
@@ -851,15 +842,6 @@ async function run() {
             }
         });
 
-
-
-        ////////////////////////////////////////////////////////////////////////////////////////////////////////
-        // app.get('/users/:email', async (req, res) => {
-        //     const email = req.params.email;
-        //     const user = await usersCollection.findOne({ email });
-        //     res.send(user);
-        // });
-
         app.get("/api/users/:email", verifyFirebaseToken, async (req, res) => {
             const user = await user.findOne({ email: req.params.email });
 
@@ -872,8 +854,6 @@ async function run() {
                 // any other fields you want
             });
         });
-
-
 
         app.post("/payment", async (req, res) => {
             try {
@@ -911,7 +891,6 @@ async function run() {
             }
         });
 
-
         app.get("/payments", async (req, res) => {
             try {
                 const email = req.query.email;
@@ -931,9 +910,6 @@ async function run() {
                 res.status(500).send({ error: "Failed to fetch payment history" });
             }
         });
-        ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-
-        // -----------------------------------------------------------------------------------------
 
         // --- Users Routes ---
         app.post('/users', async (req, res) => {
@@ -975,23 +951,12 @@ async function run() {
                 res.status(500).send({ message: 'Internal Server Error' });
             }
         });
-
-
         console.log('✅ MongoDB Connected');
     } catch (error) {
         console.error('❌ MongoDB connection error:', error);
     }
 }
 run();
-
-// app.use((req, res, next) => {
-//     if (!usersCollection || !mealsCollection || !upcomingMealsCollection) {
-//         return res.status(503).send({ message: 'Database not initialized' });
-//     }
-//     next();
-// });
-
-
 app.get('/', (req, res) => {
     res.send('CookSync server is running!');
 });
@@ -999,7 +964,3 @@ app.get('/', (req, res) => {
 app.listen(port, () => {
     console.log(`🚀 Server running on port ${port}`);
 });
-
-
-// --- Review meal Routes ---------------------------------------------------------------------------
-
