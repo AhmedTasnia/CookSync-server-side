@@ -31,7 +31,8 @@ let paymentCollection;
 
 const admin = require("firebase-admin");
 
-const serviceAccount = require("./cook-sync.json");
+const serviceAccount = JSON.parse(Buffer.from(process.env.FIREBASE_SERVICE_ACCOUNT_KEY, 'base64').toString('utf8'));
+
 const { Verify } = require('node:crypto');
 
 admin.initializeApp({
@@ -379,7 +380,7 @@ async function run() {
 
         /////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-        app.get("/api/meals", verifyFirebaseToken, async (req, res) => {
+        app.get("/api/meals", async (req, res) => {
             try {
                 const {
                     search = "",
@@ -586,7 +587,7 @@ async function run() {
             }
         });
 
-        app.post("/api/mealRequests", verifyFirebaseToken, async (req, res) => {
+        app.post("/api/mealRequests", async (req, res) => {
             try {
                 const request = req.body;
                 const result = await mealRequestsCollection.insertOne(request);
@@ -842,7 +843,7 @@ async function run() {
             }
         });
 
-        app.get("/api/users/:email", verifyFirebaseToken, async (req, res) => {
+        app.get("/api/users/:email", async (req, res) => {
             const user = await user.findOne({ email: req.params.email });
 
             if (!user) return res.status(404).json({ message: "User not found" });
@@ -850,8 +851,7 @@ async function run() {
             res.json({
                 _id: user._id,
                 email: user.email,
-                badge: user.badge, // Make badge accessible at top level
-                // any other fields you want
+                badge: user.badge, 
             });
         });
 
@@ -951,6 +951,7 @@ async function run() {
                 res.status(500).send({ message: 'Internal Server Error' });
             }
         });
+
         console.log('✅ MongoDB Connected');
     } catch (error) {
         console.error('❌ MongoDB connection error:', error);
@@ -961,6 +962,6 @@ app.get('/', (req, res) => {
     res.send('CookSync server is running!');
 });
 
-app.listen(port, () => {
-    console.log(`🚀 Server running on port ${port}`);
-});
+app.listen(port, () => console.log(`Server running on port ${port}`));
+
+// module.exports = app;
