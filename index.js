@@ -823,7 +823,8 @@ async function run() {
             const users = await usersCollection.find(query).toArray();
             res.send(users);
         });
-
+        /////////////////////////////////////////////////////////////////////////////////////////////////////
+//////////////////////////////////////////////////////////////////////////////////////
         app.patch('/users/admin/:id', verifyFirebaseToken, async (req, res) => {
             try {
                 const userId = req.params.id;
@@ -843,7 +844,7 @@ async function run() {
             }
         });
 
-        app.get("/api/users/:email", async (req, res) => {
+        app.get("/api/users/:email", verifyFirebaseToken, async (req, res) => {
             const user = await user.findOne({ email: req.params.email });
 
             if (!user) return res.status(404).json({ message: "User not found" });
@@ -851,7 +852,7 @@ async function run() {
             res.json({
                 _id: user._id,
                 email: user.email,
-                badge: user.badge, 
+                badge: user.badge,
             });
         });
 
